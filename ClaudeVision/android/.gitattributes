@@ -1,0 +1,3 @@
+# Keep the Gradle wrappers runnable on checkout, whatever core.autocrlf says.
+gradlew text eol=lf
+*.bat text eol=crlf

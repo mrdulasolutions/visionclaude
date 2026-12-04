@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The channel server on the Mac speaks plain http:// and ws:// on the local network,
+    at whatever IP address the Mac has, so cleartext can't be limited to one domain here.
+    This is the Android counterpart of NSAllowsLocalNetworking in the iOS Info.plist.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

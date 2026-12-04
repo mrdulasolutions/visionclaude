@@ -97,6 +97,11 @@ function logActivity(entry: ActivityEntry) {
   if (activityLog.length > 50) activityLog.length = 50
 }
 
+function cleanSource(v: unknown): 'iphone' | 'rayban' {
+  return v === 'rayban' ? 'rayban' : 'iphone'
+}
+const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.heic']
+
 function nextId() { return `vc${Date.now()}-${++seq}` }
 
 function broadcast(m: WireOut) {
@@ -133,7 +138,7 @@ async function generateTTS(text: string): Promise<string | undefined> {
     }
     mkdirSync(OUTBOX_DIR, { recursive: true })
     const buf = Buffer.from(await resp.arrayBuffer())
-    const name = `tts-${Date.now()}.mp3`
+    const name = `tts-${crypto.randomUUID()}.mp3`
     writeFileSync(join(OUTBOX_DIR, name), buf)
     return `/files/${name}`
   } catch (e) {
@@ -320,8 +325,13 @@ Bun.serve({
 
     // ── Token endpoint (localhost only — so user can grab it) ────────
     if (url.pathname === '/token') {
-      const reqHost = req.headers.get('host') ?? ''
-      const isLocal = reqHost.startsWith('localhost') || reqHost.startsWith('127.0.0.1')
+      // The client controls the Host header, so also check the real peer address.
+      // The Host check stays: it stops DNS rebinding from a web page.
+      const reqHost = (req.headers.get('host') ?? '').replace(/:\d+$/, '')
+      const peer = server.requestIP(req)?.address ?? ''
+      const peerLocal = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'
+      const hostLocal = reqHost === 'localhost' || reqHost === '127.0.0.1' || reqHost === '[::1]'
+      const isLocal = peerLocal && hostLocal
       if (!isLocal) {
         return Response.json({ error: 'token only available from localhost' }, { status: 403 })
       }
@@ -355,13 +365,14 @@ Bun.serve({
         const form = await req.formData()
         const id = String(form.get('id') ?? nextId())
         const text = String(form.get('text') ?? '')
-        const source = (String(form.get('source') ?? 'iphone')) as 'iphone' | 'rayban'
+        const source = cleanSource(form.get('source'))
         const f = form.get('image') ?? form.get('file')
 
         let image: { path: string; name: string } | undefined
         if (f instanceof File && f.size > 0) {
           mkdirSync(INBOX_DIR, { recursive: true })
-          const ext = extname(f.name).toLowerCase() || '.jpg'
+          const rawExt = extname(f.name).toLowerCase()
+          const ext = IMAGE_EXTS.includes(rawExt) ? rawExt : '.jpg'
           const path = join(INBOX_DIR, `${Date.now()}-${source}${ext}`)
           writeFileSync(path, Buffer.from(await f.arrayBuffer()))
           image = { path, name: f.name }
@@ -378,7 +389,7 @@ Bun.serve({
       return (async () => {
         const body = await req.json() as { text?: string; source?: string; id?: string }
         const id = body.id ?? nextId()
-        const source = (body.source ?? 'iphone') as 'iphone' | 'rayban'
+        const source = cleanSource(body.source)
         const text = body.text ?? ''
         deliver(id, text, source)
         logActivity({ ts: new Date().toISOString(), direction: 'in', source, text: text.slice(0, 100) })
@@ -402,17 +413,23 @@ Bun.serve({
         }
         // Support both phone numbers and email addresses (Apple ID)
         const recipient = body.phone.includes('@')
-          ? body.phone.trim()  // email — use as-is
-          : body.phone.replace(/[^0-9+]/g, '')  // phone — strip non-numeric
-        const msg = body.message.replace(/\\/g, '\\\\').replace(/"/g, '\\"') // escape for AppleScript
+          ? body.phone.trim()
+          : body.phone.replace(/[^0-9+]/g, '')
+        if (!/^[A-Za-z0-9+][A-Za-z0-9+._@-]{2,253}$/.test(recipient)) {
+          return Response.json({ error: 'invalid phone or email' }, { status: 400 })
+        }
+        // Pass the recipient and the message as arguments.
+        // Do not put request text into the script source.
         const script = `
-          tell application "Messages"
-            set targetService to 1st service whose service type = iMessage
-            set targetBuddy to buddy "${recipient}" of targetService
-            send "${msg}" to targetBuddy
-          end tell
+          on run argv
+            tell application "Messages"
+              set targetService to 1st service whose service type = iMessage
+              set targetBuddy to buddy (item 1 of argv) of targetService
+              send (item 2 of argv) to targetBuddy
+            end tell
+          end run
         `
-        const proc = Bun.spawn(['osascript', '-e', script], { stderr: 'pipe', stdout: 'pipe' })
+        const proc = Bun.spawn(['osascript', '-e', script, '--', recipient, body.message], { stderr: 'pipe', stdout: 'pipe' })
         const exitCode = await proc.exited
         if (exitCode === 0) {
           logActivity({ ts: new Date().toISOString(), direction: 'out', source: 'imessage', text: `→ ${recipient}: ${body.message.slice(0, 60)}` })
@@ -442,7 +459,7 @@ Bun.serve({
       if (!checkAuth(req)) return unauthorized()
       try {
         const body = await req.json() as { key?: string }
-        if (!body.key) return Response.json({ error: 'missing key' }, { status: 400 })
+        if (!body.key || !/^[A-Za-z0-9_-]{8,200}$/.test(body.key)) return Response.json({ error: 'missing or malformed key' }, { status: 400 })
         mkdirSync(STATE_DIR, { recursive: true })
         // Read existing .env, update or add ELEVENLABS_API_KEY
         let envContent = ''
@@ -497,7 +514,7 @@ Bun.serve({
           image?: string  // base64
         }
         const id = msg.id ?? nextId()
-        const source = (msg.source ?? 'iphone') as 'iphone' | 'rayban'
+        const source = cleanSource(msg.source)
 
         // If image is included as base64, save to disk
         let image: { path: string; name: string } | undefined

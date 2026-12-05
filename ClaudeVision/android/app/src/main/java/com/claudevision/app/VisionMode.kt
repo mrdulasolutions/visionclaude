@@ -155,7 +155,7 @@ class ModeManager(context: Context) {
         allModes.addAll(loadCustomModes())
         hiddenIds = prefs.getStringSet(KEY_HIDDEN, emptySet()).orEmpty().toSet()
         val activeId = prefs.getString(KEY_ACTIVE, null)
-        activeMode = allModes.firstOrNull { it.id == activeId } ?: VisionMode.general
+        activeMode = visibleModes.firstOrNull { it.id == activeId } ?: firstVisibleMode()
     }
 
     fun setActive(mode: VisionMode) {
@@ -187,7 +187,11 @@ class ModeManager(context: Context) {
     fun toggleBuiltInVisibility(id: String) {
         hiddenIds = if (id in hiddenIds) hiddenIds - id else hiddenIds + id
         prefs.edit().putStringSet(KEY_HIDDEN, hiddenIds).apply()
+        // A hidden mode isn't in the picker, so it can't stay the one in use.
+        if (activeMode.isBuiltIn && activeMode.id in hiddenIds) setActive(firstVisibleMode())
     }
+
+    private fun firstVisibleMode() = visibleModes.firstOrNull() ?: VisionMode.general
 
     private fun loadCustomModes(): List<VisionMode> {
         val raw = prefs.getString(KEY_CUSTOM, null) ?: return emptyList()

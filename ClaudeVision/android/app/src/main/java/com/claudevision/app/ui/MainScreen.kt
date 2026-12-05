@@ -502,12 +502,11 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit, modifier: Modifi
 // Bottom
 
 @Composable
-private fun TextInputBar(onSend: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun TextInputBar(onSend: (String) -> Boolean, modifier: Modifier = Modifier) {
     var text by rememberSaveable { mutableStateOf("") }
     val send = {
-        val message = text
-        text = ""
-        if (message.isNotBlank()) onSend(message)
+        // Text the app couldn't send (still waiting for Claude, not connected) stays in the box.
+        if (text.isBlank() || onSend(text)) text = ""
     }
     Row(
         modifier

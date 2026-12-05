@@ -55,7 +55,11 @@ fun VisionClaudeApp(vm: SessionViewModel = viewModel()) {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) vm.onAppStopped()
+            when (event) {
+                Lifecycle.Event.ON_START -> vm.onAppStarted()
+                Lifecycle.Event.ON_STOP -> vm.onAppStopped()
+                else -> {}
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -64,7 +68,8 @@ fun VisionClaudeApp(vm: SessionViewModel = viewModel()) {
     // The screen stays on while a conversation is going and for a minute after it, then the
     // phone's own timeout applies. With the screen off the activity stops, and the camera and
     // the microphone with it. Kept on for good (as the iPhone app does), the camera running
-    // nonstop heats the phone even when it lies untouched.
+    // nonstop heats the phone even when it lies untouched. Waiting for Claude ends on its own
+    // after a few minutes, so an unanswered question doesn't keep the screen on either.
     val talking = vm.state == SessionState.Listening || vm.state == SessionState.Thinking ||
         vm.state == SessionState.Speaking
     val view = LocalView.current

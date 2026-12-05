@@ -14,11 +14,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
@@ -77,6 +81,15 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
     private var reconnecting = false
     private var nextKey = 0L
 
+    /** The settings the channel connected with; Settings may have changed [config] since. */
+    private var channelConfig: ClaudeConfig? = null
+
+    /** Between the activity's ON_START and ON_STOP. */
+    private var inForeground = true
+
+    /** Ends a wait for Claude that has gone on too long. */
+    private var waitTimeout: Job? = null
+
     val speechAvailable: Boolean get() = speech.isAvailable()
 
     init {
@@ -96,7 +109,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                 reconnecting = willRetry
                 if (!willRetry) {
                     // The reply to a pending question can't arrive any more.
-                    if (isProcessing) isProcessing = false
+                    if (isProcessing) endWait()
                     if (state == SessionState.Thinking) state = idleState()
                     if (reason != null) errorMessage = reason
                 }
@@ -144,6 +157,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         isConnected = false
         reconnecting = true
         if (state == SessionState.Disconnected || state == SessionState.Ready) state = SessionState.Connecting
+        channelConfig = config
         channel.connect(config)
     }
 
@@ -153,7 +167,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         voice.stop()
         isConnected = false
         reconnecting = false
-        isProcessing = false
+        endWait()
         liveTranscription = ""
         state = SessionState.Disconnected
     }
@@ -169,10 +183,22 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onSettingsClosed() {
-        if (!isConnected && state == SessionState.Disconnected && config.webSocketUrl() != null) connect()
+        val channelUp = isConnected || reconnecting
+        // Settings saves the address and token as they are typed; the open connection (and its
+        // reconnects) still uses the old ones until it is made again.
+        val settingsChanged = channelConfig?.webSocketUrl() != config.webSocketUrl()
+        when {
+            channelUp && settingsChanged -> connect()
+            !channelUp && state == SessionState.Disconnected && config.webSocketUrl() != null -> connect()
+        }
+    }
+
+    fun onAppStarted() {
+        inForeground = true
     }
 
     fun onAppStopped() {
+        inForeground = false
         // Android doesn't let a backgrounded app keep the microphone without a foreground service.
         if (speech.isListening) speech.stop()
     }
@@ -252,13 +278,20 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Stops waiting for a reply. If Claude answers later, the reply still shows and is spoken. */
     fun stopWaiting() {
-        isProcessing = false
+        endWait()
         state = idleState()
+    }
+
+    private fun endWait() {
+        isProcessing = false
+        waitTimeout?.cancel()
+        waitTimeout = null
     }
 
     // Messages
 
-    fun sendText(text: String) = handleUserMessage(text, fromScanner = false)
+    /** False if the message wasn't sent (still waiting for Claude, or not connected). */
+    fun sendText(text: String): Boolean = handleUserMessage(text, fromScanner = false)
 
     fun resetConversation() {
         transcript.clear()
@@ -282,36 +315,54 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         codeToast = null
     }
 
-    private fun handleUserMessage(raw: String, fromScanner: Boolean) {
+    /** True if the message went out (or is on its way). */
+    private fun handleUserMessage(raw: String, fromScanner: Boolean): Boolean {
         val text = raw.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty()) return false
         if (isProcessing) {
             if (!fromScanner) errorMessage = "Still waiting for Claude. Tap the round button to stop waiting."
-            return
+            return false
         }
         if (!isConnected) {
             errorMessage = "Not connected to the Mac. Tap the round button to connect."
             if (state == SessionState.Listening) state = idleState()
-            return
+            return false
         }
         transcript += TranscriptMessage(++nextKey, fromUser = true, text = text)
         liveTranscription = ""
         errorMessage = null
         isProcessing = true
         state = SessionState.Thinking
+        // Claude may never answer (a permission prompt nobody approves, a session that stopped).
+        // Waiting keeps the screen on, so it ends on its own; a late reply still shows.
+        waitTimeout?.cancel()
+        waitTimeout = viewModelScope.launch {
+            delay(WAIT_TIMEOUT_MS)
+            if (isProcessing) {
+                errorMessage = "Claude hasn't answered in ${WAIT_TIMEOUT_MS / 60_000} minutes, so the app stopped waiting. A later reply will still show."
+                stopWaiting()
+            }
+        }
 
         val mode = modes.activeMode
         // The mode prompts are English; without this Claude tends to answer Russian speech in English.
         val fullText = "[Mode: ${mode.name}] ${mode.systemPrompt} $REPLY_LANGUAGE\n\nUser: $text"
         val image = camera.latestJpeg
-        val target = config
+        // The server the socket is connected to, even if Settings has a new address since.
+        val target = channelConfig ?: config
         if (image != null && image.size > UPLOAD_THRESHOLD_BYTES) {
             // Large frames go as multipart, like the iOS app, to avoid base64 over the socket.
             viewModelScope.launch {
                 val upload = withContext(Dispatchers.IO) {
                     runCatching { channel.upload(target, fullText, image, SOURCE) }
                 }
-                upload.exceptionOrNull()?.let { e ->
+                val e = upload.exceptionOrNull() ?: return@launch
+                if (e.mayHaveReachedMac()) {
+                    // Sending it again could give Claude the question twice. If it never arrived,
+                    // the wait ends on its own.
+                    Log.w(TAG, "Upload failed after it was sent; not sending it again", e)
+                    errorMessage = "The Mac may not have received that. If Claude doesn't answer, ask again."
+                } else {
                     Log.w(TAG, "Upload failed, sending over the WebSocket", e)
                     if (!channel.send(fullText, image, SOURCE)) sendFailed()
                 }
@@ -319,10 +370,26 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         } else if (!channel.send(fullText, image, SOURCE)) {
             sendFailed()
         }
+        return true
+    }
+
+    /**
+     * False when the upload surely didn't deliver the message: there was no connection, or the
+     * channel answered with an error. A timeout or a dropped connection may come after the
+     * channel has passed the message to Claude.
+     */
+    private fun Throwable.mayHaveReachedMac() = when (this) {
+        is ChannelClient.UploadNotDeliveredException,
+        is ConnectException,
+        is UnknownHostException,
+        is NoRouteToHostException -> false
+
+        is IOException -> true
+        else -> false
     }
 
     private fun sendFailed() {
-        isProcessing = false
+        endWait()
         state = idleState()
         errorMessage = "Couldn't send that to the Mac"
     }
@@ -337,7 +404,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         transcript += TranscriptMessage(++nextKey, fromUser = false, text = text, replyId = id)
-        isProcessing = false
+        endWait()
         if (speech.isListening) speech.stop()
         state = SessionState.Speaking
         val url = audioUrl?.let { config.resolveAudioUrl(it) }
@@ -350,8 +417,9 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onSpeechDone() {
         if (state != SessionState.Speaking) return
-        // As on iOS, the conversation goes on: listen again once the reply has been said.
-        if (isConnected) startListening() else state = idleState()
+        // As on iOS, the conversation goes on: listen again once the reply has been said. Not in
+        // the background, where Android doesn't give the app the microphone.
+        if (isConnected && inForeground) startListening() else state = idleState()
     }
 
     private fun onCodeDetected(code: DetectedCode) {
@@ -387,6 +455,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         /** What the channel sees as the message's source (the iOS app sends "iphone"). */
         const val SOURCE = "android"
         private const val UPLOAD_THRESHOLD_BYTES = 100_000
+        private const val WAIT_TIMEOUT_MS = 3 * 60_000L
         private const val REPLY_LANGUAGE = "Reply in the language the user speaks."
     }
 }

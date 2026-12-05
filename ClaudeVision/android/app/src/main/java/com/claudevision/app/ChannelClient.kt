@@ -43,6 +43,9 @@ class ChannelClient(
 
     data class Health(val status: String, val mode: String?, val clients: Int?, val tts: Boolean?)
 
+    /** The upload surely didn't reach Claude: there's no address, or the channel answered with an error. */
+    class UploadNotDeliveredException(message: String) : IOException(message)
+
     var listener: Listener? = null
 
     @Volatile
@@ -104,10 +107,14 @@ class ChannelClient(
         return ws.send(payload.toString())
     }
 
-    /** Posts a message with its frame as multipart form data. Blocking: call off the main thread. */
+    /**
+     * Posts a message with its frame as multipart form data. Blocking: call off the main thread.
+     * The channel passes the message to Claude before it answers 204, so other IOExceptions
+     * (a timeout, a dropped connection) don't say whether Claude got it.
+     */
     @Throws(IOException::class)
     fun upload(config: ClaudeConfig, text: String, image: ByteArray, source: String) {
-        val url = config.endpoint("/upload") ?: throw IOException("No server address")
+        val url = config.endpoint("/upload") ?: throw UploadNotDeliveredException("No server address")
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("id", nextMessageId())
@@ -117,7 +124,7 @@ class ChannelClient(
             .build()
         val request = Request.Builder().url(url).withAuth(config).post(body).build()
         http.newCall(request).execute().use { response ->
-            if (response.code != 204) throw IOException("Upload failed (HTTP ${response.code})")
+            if (response.code != 204) throw UploadNotDeliveredException("Upload failed (HTTP ${response.code})")
         }
     }
 

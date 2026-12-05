@@ -83,10 +83,16 @@ class CameraController(private val context: Context) {
     private var lastCodeValue: String? = null
     private var lastCodeSeenAt = 0L
 
+    // Main thread only. Every bind and unbind moves it on, so a camera provider that arrives
+    // after an unbind (Settings opened right away) or a newer bind doesn't start the camera.
+    private var bindGeneration = 0
+
     fun bind(owner: LifecycleOwner, surfaceProvider: Preview.SurfaceProvider, lensFacing: Int) {
+        val generation = ++bindGeneration
         onStatus?.invoke(FrameStatus.Starting)
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            if (generation != bindGeneration) return@addListener
             try {
                 val cameraProvider = future.get()
                 provider = cameraProvider
@@ -124,6 +130,7 @@ class CameraController(private val context: Context) {
     }
 
     fun unbind() {
+        bindGeneration++
         provider?.unbindAll()
         latestJpeg = null
         onStatus?.invoke(FrameStatus.Off)

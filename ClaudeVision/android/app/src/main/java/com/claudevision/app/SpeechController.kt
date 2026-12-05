@@ -165,8 +165,13 @@ class SpeechController(private val context: Context) {
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
                     fail("Speech recognition couldn't reach its server")
 
-                ERROR_LANGUAGE_NOT_SUPPORTED, ERROR_LANGUAGE_UNAVAILABLE ->
-                    fail("Speech recognition isn't available for this phone's language")
+                ERROR_LANGUAGE_NOT_SUPPORTED, ERROR_LANGUAGE_UNAVAILABLE -> fail(
+                    if (languageTag.isEmpty()) {
+                        "Speech recognition isn't available for this phone's language. Pick one in Settings → Voice."
+                    } else {
+                        "Speech recognition isn't available for ${SpeechLanguage.nameFor(languageTag)}. Pick another in Settings → Voice."
+                    }
+                )
 
                 else -> fail("Speech recognition failed (error $error)")
             }

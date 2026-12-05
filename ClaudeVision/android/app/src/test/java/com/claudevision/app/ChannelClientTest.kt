@@ -168,7 +168,7 @@ class ChannelClientTest {
         assertTrue(body.contains("Content-Type: image/jpeg"))
     }
 
-    @Test(expected = IOException::class)
+    @Test(expected = ChannelClient.UploadNotDeliveredException::class)
     fun `upload fails unless the server answers 204`() {
         server.enqueue(MockResponse().setResponseCode(401))
         ChannelClient(http, direct).upload(config(), "x", byteArrayOf(1), "android")

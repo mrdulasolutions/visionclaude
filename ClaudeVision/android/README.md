@@ -33,6 +33,8 @@ Install the release build on a phone. It is shrunk and optimized with R8 and scr
 2. In the app, Settings opens on first launch. Enter the IP address and the token, then tap **Test connection**, then **Connect**.
 3. Close Settings. The status pill turns green and says Ready.
 
+If you change the address or the token while connected, the app reconnects with them when you close Settings.
+
 Tap the round button and speak. After a short pause the app sends what you said, with the latest camera frame, to Claude Code. The reply shows on screen and is read aloud, then the app listens again. You can also type, or tap one of the suggested questions that appear when you switch modes.
 
 ## How it maps to the iPhone app
@@ -55,7 +57,7 @@ Messages reach Claude Code with `source="android"` (the iPhone sends `"iphone"`)
 - **Listening stops when the app goes to the background.** Android doesn't let an app keep the microphone in the background without a foreground service.
 - **The screen stays on only while you talk** (listening, waiting for Claude, speaking) and for a minute after; then the phone's own screen timeout applies. With the screen off the camera and the microphone stop. The iPhone app keeps the screen on the whole time it's open, which on Android left the camera running nonstop and heated the phone.
 - **The camera pauses while Settings is open.** Settings covers the preview, and a running preview can hold the screen at 60 Hz while you scroll.
-- **The round button stops waiting** if Claude takes too long (the iPhone app stays stuck until a reply comes). A late reply is still shown and spoken.
+- **Waiting for Claude ends** when you tap the round button, or on its own after 3 minutes without a reply (the iPhone app stays stuck until a reply comes). A late reply is still shown and spoken.
 - **An edited reply** (`edit_message`) replaces the text on screen instead of being spoken again as a new message.
 - **A barcode held in view** is reported once, not every 3 seconds.
 - **Test connection** also checks the token, not only that the server answers.

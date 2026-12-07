@@ -1,6 +1,5 @@
 import "dotenv/config";
 import express from "express";
-import cors from "cors";
 import { MCPManager } from "./mcp-manager.js";
 import { ClaudeClient } from "./claude-client.js";
 import { ConversationStore } from "./conversation.js";
@@ -14,6 +13,9 @@ import { createToolsRouter } from "./routes/tools.js";
 import type { ServerConfig } from "./types.js";
 
 const PORT = parseInt(process.env.PORT || "18790", 10);
+// Without GATEWAY_API_KEY, the gateway has no authentication.
+// Then it listens only on this computer.
+const HOST = process.env.GATEWAY_API_KEY ? "0.0.0.0" : "127.0.0.1";
 
 const DEFAULT_SYSTEM_PROMPT = `You are Claude, an AI vision assistant seeing the world through the user's camera (iPhone or Meta Ray-Ban smart glasses) in real-time.
 
@@ -70,7 +72,6 @@ async function main() {
 
   // ── Express app ──
   const app = express();
-  app.use(cors());
   app.use(express.json({ limit: "50mb" }));
 
   // ── Security middleware ──
@@ -105,7 +106,7 @@ async function main() {
   });
 
   // ── Start server ──
-  const server = app.listen(PORT, "0.0.0.0", () => {
+  const server = app.listen(PORT, HOST, () => {
     const mcpServers = mcpManager.getServerNames();
     const toolCount = mcpManager.getToolsForClaude().length;
     showServerInfo(PORT, mcpServers.length, toolCount, skillLoader.count);

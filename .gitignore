@@ -13,6 +13,11 @@ ios/DerivedData/
 server/.env
 *.env.local
 
+# Local Claude Code configuration (setup.sh makes .mcp.json with your paths)
+.claude/settings.local.json
+/.mcp.json
+ClaudeVision/server/.mcp.json
+
 # macOS
 .DS_Store
 **/.DS_Store

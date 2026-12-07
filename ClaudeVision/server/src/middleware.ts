@@ -4,7 +4,8 @@ import { c } from "./console-theme.js";
 // ── Gateway Auth Middleware ──────────────────────────────────────────
 // Optional API key auth. If GATEWAY_API_KEY is set in .env, all
 // non-health endpoints require it via X-Gateway-Key header.
-// If not set, all requests are allowed (localhost-only use).
+// If not set, the gateway listens only on this computer (see index.ts)
+// and accepts only requests that use a localhost Host header.
 
 export function gatewayAuth() {
   const gatewayKey = process.env.GATEWAY_API_KEY || "";
@@ -16,9 +17,15 @@ export function gatewayAuth() {
       return;
     }
 
-    // If no key configured, allow all (localhost mode)
+    // If no key is set, accept only requests for localhost.
+    // This check stops DNS rebinding from a web page.
     if (!gatewayKey) {
-      next();
+      const host = (req.headers.host ?? "").replace(/:\d+$/, "");
+      if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") {
+        next();
+        return;
+      }
+      res.status(403).json({ error: "Forbidden — set GATEWAY_API_KEY to accept other hosts" });
       return;
     }
 

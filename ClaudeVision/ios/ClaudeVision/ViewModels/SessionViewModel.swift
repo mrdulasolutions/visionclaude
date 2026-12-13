@@ -293,9 +293,21 @@ class SessionViewModel: ObservableObject {
             state = .listening
             errorMessage = nil
         } catch {
+            // Retry a few times: the glasses mic route can take a second to settle
+            listenRetries += 1
+            if listenRetries <= 3 {
+                print("[Session] Mic not ready, retry \(listenRetries)")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.startListening() }
+                return
+            }
+            listenRetries = 0
             errorMessage = "Mic: \(error.localizedDescription)"
+            return
         }
+        listenRetries = 0
     }
+
+    private var listenRetries = 0
 
     private func setupBindings() {
         speechManager.$transcribedText

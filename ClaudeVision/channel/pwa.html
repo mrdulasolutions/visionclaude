@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>VisionClaude PWA</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: #0b0f14; color: #e6edf3; font: 16px/1.45 system-ui, -apple-system, sans-serif; padding-bottom: env(safe-area-inset-bottom); }
+  header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: #10161d; border-bottom: 1px solid #1f2a36; font-weight: 700; }
+  #dot { width: 12px; height: 12px; border-radius: 50%; background: #6e7681; flex: none; }
+  #dot.on { background: #3fb950; box-shadow: 0 0 8px #3fb95088; }
+  #dot.err { background: #f85149; }
+  section { padding: 12px 16px; border-bottom: 1px solid #1f2a36; }
+  .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8b949e; flex: 1 1 120px; }
+  input { background: #161b22; border: 1px solid #30363d; color: #e6edf3; border-radius: 8px; padding: 10px; font-size: 15px; width: 100%; }
+  button { background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 10px; padding: 12px 14px; font-size: 15px; min-height: 48px; cursor: pointer; }
+  button:active { transform: scale(.98); }
+  button.primary { background: #1f6feb; border-color: #1f6feb; font-weight: 700; }
+  button.live { background: #da3633; border-color: #da3633; font-weight: 700; }
+  video { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 12px; background: #000; display: none; }
+  video.on { display: block; }
+  #replies { display: flex; flex-direction: column; gap: 8px; }
+  .msg { border-radius: 10px; padding: 10px 12px; max-width: 92%; white-space: pre-wrap; }
+  .msg.user { align-self: flex-end; background: #1f6feb33; border: 1px solid #1f6feb66; }
+  .msg.claude { align-self: flex-start; background: #161b22; border: 1px solid #30363d; }
+  .msg.sys { align-self: center; color: #8b949e; font-size: 12px; background: none; }
+  .hint { color: #8b949e; font-size: 12px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header><span id="dot"></span><span id="status">desconectado</span></header>
+
+<section>
+  <div class="row">
+    <label>Host<input id="host" inputmode="url" placeholder="auto (LAN)"></label>
+    <label>Porta<input id="port" inputmode="numeric" value="18790"></label>
+  </div>
+  <div class="row">
+    <label style="flex:2 1 200px">Token<input id="token" type="password" placeholder="cole do dashboard"></label>
+  </div>
+  <div class="row">
+    <button id="btn-auto">Auto-detectar</button>
+    <button id="btn-connect" class="primary">Conectar</button>
+  </div>
+  <div class="hint">Auto-detectar usa /local-ip e /token do servidor; no celular, abra http://&lt;ip-do-servidor&gt;:18790/phone</div>
+</section>
+
+<section>
+  <video id="video" playsinline muted></video>
+  <div class="row">
+    <button id="btn-cam">📷 Câmera</button>
+    <button id="btn-shot" class="primary">👁 O que estou vendo?</button>
+    <button id="btn-mic">🎤 Falar</button>
+  </div>
+  <div class="row">
+    <input id="text" placeholder="…ou digite (ex.: explique esta tela)">
+    <button id="btn-send">Enviar</button>
+  </div>
+  <div class="hint" id="stt-hint"></div>
+</section>
+
+<section id="replies"></section>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const dot = $('dot'), statusEl = $('status'), video = $('video'), logBox = $('replies')
+let ws = null, camStream = null, recog = null, listening = false
+
+function setDot(cls, txt) { dot.className = cls; statusEl.textContent = txt }
+function addMsg(cls, text) {
+  const d = document.createElement('div')
+  d.className = 'msg ' + cls
+  d.textContent = text
+  logBox.appendChild(d)
+  logBox.parentElement.scrollTop = logBox.parentElement.scrollHeight
+  window.scrollTo(0, document.body.scrollHeight)
+  return d
+}
+function speak(text) {
+  try {
+    if (!('speechSynthesis' in window)) return
+    speechSynthesis.cancel()
+    const u = new SpeechSynthesisUtterance(text)
+    u.lang = 'pt-BR'
+    const v = speechSynthesis.getVoices().find(v => v.lang && v.lang.startsWith('pt'))
+    if (v) u.voice = v
+    speechSynthesis.speak(u)
+  } catch {}
+}
+async function hearTTS(text) {
+  try {
+    const r = await fetch('/tts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })
+    if (!r.ok) { addMsg('sys', 'tts: ' + r.status); return }
+    const a = new Audio(URL.createObjectURL(await r.blob()))
+    a.play().catch(() => {})
+  } catch (e) { addMsg('sys', 'tts: ' + e.message) }
+}
+
+async function autoDetect() {
+  const port = $('port').value || '18790'
+  const host = location.hostname || 'localhost'
+  try {
+    const r = await fetch(`http://${host}:${port}/local-ip`)
+    const j = await r.json()
+    if (j && j.preferred && j.preferred !== 'unknown') $('host').placeholder = j.preferred
+  } catch {}
+  try {
+    const t = await fetch(`http://${host}:${port}/token`)
+    if (t.ok) { const j = await t.json(); if (j.token) $('token').value = j.token }
+  } catch {}
+  addMsg('sys', 'auto: host sugerido "' + $('host').placeholder + '", token ' + ($('token').value ? 'preenchido' : 'pendente (cole do dashboard)'))
+}
+
+function connect() {
+  const host = $('host').value.trim() || location.hostname || 'localhost'
+  const port = $('port').value.trim() || '18790'
+  const token = $('token').value.trim()
+  if (!token) { setDot('err', 'sem token'); return }
+  if (ws) { try { ws.close() } catch {} }
+  setDot('', 'conectando…')
+  ws = new WebSocket(`ws://${host}:${port}/ws?token=${encodeURIComponent(token)}`)
+  ws.onopen = () => setDot('on', 'conectado')
+  ws.onclose = () => setDot('', 'desconectado')
+  ws.onerror = () => setDot('err', 'erro de conexão')
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data) } catch { return }
+    if (m.type === 'status') { addMsg('sys', 'status: ' + m.status); return }
+    if (m.type === 'reply') {
+      const el = addMsg('claude', m.text || '(vazio)')
+      el.onclick = () => { try { speechSynthesis.cancel() } catch {} }
+      const audioSrc = m.audio_url || m.audio
+      if (audioSrc) { const a = new Audio(audioSrc.startsWith('http') ? audioSrc : location.origin + audioSrc); a.play().catch(() => {}) }
+      else speak(m.text || '')
+      const hb = document.createElement('button')
+      hb.textContent = '🔊 ouvir (ElevenLabs)'
+      hb.style.cssText = 'margin-top:6px;font-size:12px'
+      hb.onclick = () => hearTTS(m.text || '')
+      el.appendChild(hb)
+    }
+  }
+}
+
+async function toggleCam() {
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; video.classList.remove('on'); $('btn-cam').textContent = '📷 Câmera'; return }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+    video.srcObject = camStream
+    video.classList.add('on')
+    $('btn-cam').textContent = '📷 Câmera (on)'
+  } catch (e) { addMsg('sys', 'câmera: ' + e.message) }
+}
+
+function captureFrame() {
+  if (!video.videoWidth) return null
+  const c = document.createElement('canvas')
+  const w = Math.min(video.videoWidth, 1280)
+  const h = Math.round(w * video.videoHeight / video.videoWidth)
+  c.width = w; c.height = h
+  c.getContext('2d').drawImage(video, 0, 0, w, h)
+  return c.toDataURL('image/jpeg', 0.85).split(',')[1]
+}
+
+function send(text, withFrame) {
+  if (!ws || ws.readyState !== 1) { addMsg('sys', 'não conectado'); return }
+  const msg = { id: 'pwa-' + Date.now(), text: text || '', source: 'web' }
+  const img = withFrame ? captureFrame() : null
+  if (img) msg.image = img
+  if (!msg.text && !msg.image) return
+  ws.send(JSON.stringify(msg))
+  addMsg('user', (msg.text ? msg.text + ' ' : '') + (msg.image ? '📷 [frame]' : ''))
+  $('text').value = ''
+}
+
+function toggleMic() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition
+  if (!SR) { $('stt-hint').textContent = 'STT web indisponível neste navegador — use o campo de texto.'; return }
+  if (listening) { recog && recog.stop(); return }
+  recog = new SR()
+  recog.lang = 'pt-BR'
+  recog.continuous = false
+  recog.interimResults = true
+  recog.onstart = () => { listening = true; $('btn-mic').classList.add('live'); $('btn-mic').textContent = '🎤 Ouvindo…' }
+  recog.onend = () => { listening = false; $('btn-mic').classList.remove('live'); $('btn-mic').textContent = '🎤 Falar' }
+  recog.onerror = (e) => { $('stt-hint').textContent = 'STT: ' + (e.error || 'erro') }
+  recog.onresult = (ev) => {
+    let fin = '', interim = ''
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const r = ev.results[i]
+      if (r.isFinal) fin += r[0].transcript; else interim += r[0].transcript
+    }
+    $('text').value = interim || fin
+    if (fin.trim()) { send(fin.trim(), !!camStream); try { recog.stop() } catch {} }
+  }
+  recog.start()
+}
+
+$('btn-auto').onclick = autoDetect
+$('btn-connect').onclick = connect
+$('btn-cam').onclick = toggleCam
+$('btn-shot').onclick = () => send($('text').value.trim(), true)
+$('btn-mic').onclick = toggleMic
+$('btn-send').onclick = () => send($('text').value.trim(), !!camStream)
+$('text').addEventListener('keydown', (e) => { if (e.key === 'Enter') send(e.target.value.trim(), !!camStream) })
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
+autoDetect()
+</script>
+</body>
+</html>

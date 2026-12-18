@@ -1,0 +1,20 @@
+{
+  "name": "VisionClaude PWA",
+  "short_name": "VisionClaude",
+  "description": "Celular como olhos e ouvidos do Claude Code — câmera + voz via canal MCP local",
+  "start_url": "/phone",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0f14",
+  "theme_color": "#0b0f14",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%230b0f14'/%3E%3Ccircle cx='96' cy='96' r='52' fill='none' stroke='%231f6feb' stroke-width='12'/%3E%3Ccircle cx='96' cy='96' r='20' fill='%231f6feb'/%3E%3C/svg%3E",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

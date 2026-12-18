@@ -1,5 +1,7 @@
 // bun test — canal VisionClaude (V2 do GOAL 4,6→4,8): health/auth/phone/tts/message + E2E bus canal→CHICA
 import { test, expect } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 
 const BASE = process.env.VISIONCLAUDE_TEST_BASE ?? 'http://localhost:18790'
 
@@ -62,6 +64,25 @@ test('E2E bus canal→CHICA: ws message vira reply da CHICA', async () => {
     }
     ws.onopen = () => ws.send(JSON.stringify({ id: 'e2e-bridge-1', text: 'em uma frase: o que a CHICA autônoma responde sobre si mesma?', source: 'iphone' }))
     ws.onerror = (e) => reject(new Error('ws error'))
+  })
+  ws.close()
+  expect(reply.length).toBeGreaterThan(10)
+}, 130000)
+
+test('E2E frame real: captura PIL → WS → bridge CHICA → reply', async () => {
+  const png = 'C:/Users/rudson.oliveira/Downloads/DRAEL CODE/runs/frame-real-test.png'
+  spawnSync('python', ['-c', "from PIL import ImageGrab; ImageGrab.grab().save(r'" + png.replace(/\//g, '\\') + "')"], { timeout: 30000 })
+  const b64 = readFileSync(png).toString('base64')
+  const token = ((await (await fetch(BASE + '/token')).json()) as { token: string }).token
+  const ws = new WebSocket(BASE + '/ws?token=' + encodeURIComponent(token))
+  const reply = await new Promise<string>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('timeout 120s frame real')), 120000)
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(String(ev.data)) as { type: string; text?: string }
+      if (m.type === 'reply' && m.text) { clearTimeout(t); resolve(m.text) }
+    }
+    ws.onopen = () => ws.send(JSON.stringify({ id: 'e2e-frame-1', text: 'uma frase: o que ha neste frame da tela real?', source: 'iphone', image: b64 }))
+    ws.onerror = () => reject(new Error('ws error'))
   })
   ws.close()
   expect(reply.length).toBeGreaterThan(10)

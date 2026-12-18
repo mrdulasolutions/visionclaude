@@ -475,6 +475,35 @@ Bun.serve({
       }
     }
 
+    // ── PWA: cliente de celular (câmera + mic, sem Xcode) ────────────────
+    if (url.pathname === '/phone' || url.pathname === '/phone/') {
+      try {
+        return new Response(readFileSync(join(import.meta.dir, 'pwa.html'), 'utf8'), {
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        })
+      } catch {
+        return new Response('PWA page not found', { status: 500 })
+      }
+    }
+    if (url.pathname === '/manifest.webmanifest') {
+      try {
+        return new Response(readFileSync(join(import.meta.dir, 'manifest.webmanifest'), 'utf8'), {
+          headers: { 'content-type': 'application/manifest+json; charset=utf-8' },
+        })
+      } catch {
+        return new Response('404', { status: 404 })
+      }
+    }
+    if (url.pathname === '/sw.js') {
+      try {
+        return new Response(readFileSync(join(import.meta.dir, 'sw.js'), 'utf8'), {
+          headers: { 'content-type': 'text/javascript; charset=utf-8' },
+        })
+      } catch {
+        return new Response('404', { status: 404 })
+      }
+    }
+
     return new Response('404', { status: 404 })
   },
 
@@ -530,5 +559,12 @@ log(`   🔐 Channel Token: ${CHANNEL_TOKEN}`)
 log(`   Dashboard:  http://localhost:${PORT}`)
 log(`   Enter token in iOS app → Settings → Channel Token`)
 
-// Auto-open dashboard in default browser
-Bun.spawn(['open', `http://localhost:${PORT}`], { stdout: 'ignore', stderr: 'ignore' })
+// Auto-open dashboard in default browser (cross-platform: macOS, Windows, Linux)
+const dashUrl = `http://localhost:${PORT}`
+if (process.platform === 'win32') {
+  Bun.spawn(['cmd', '/c', 'start', '', dashUrl], { stdout: 'ignore', stderr: 'ignore' })
+} else if (process.platform === 'darwin') {
+  Bun.spawn(['open', dashUrl], { stdout: 'ignore', stderr: 'ignore' })
+} else {
+  Bun.spawn(['xdg-open', dashUrl], { stdout: 'ignore', stderr: 'ignore' })
+}

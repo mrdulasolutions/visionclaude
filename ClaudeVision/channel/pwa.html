@@ -92,6 +92,14 @@ function speak(text) {
     speechSynthesis.speak(u)
   } catch {}
 }
+async function hearTTS(text) {
+  try {
+    const r = await fetch('/tts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })
+    if (!r.ok) { addMsg('sys', 'tts: ' + r.status); return }
+    const a = new Audio(URL.createObjectURL(await r.blob()))
+    a.play().catch(() => {})
+  } catch (e) { addMsg('sys', 'tts: ' + e.message) }
+}
 
 async function autoDetect() {
   const port = $('port').value || '18790'
@@ -125,8 +133,14 @@ function connect() {
     if (m.type === 'reply') {
       const el = addMsg('claude', m.text || '(vazio)')
       el.onclick = () => { try { speechSynthesis.cancel() } catch {} }
-      if (m.audio) { const a = new Audio(m.audio); a.play().catch(() => {}) }
+      const audioSrc = m.audio_url || m.audio
+      if (audioSrc) { const a = new Audio(audioSrc.startsWith('http') ? audioSrc : location.origin + audioSrc); a.play().catch(() => {}) }
       else speak(m.text || '')
+      const hb = document.createElement('button')
+      hb.textContent = '🔊 ouvir (ElevenLabs)'
+      hb.style.cssText = 'margin-top:6px;font-size:12px'
+      hb.onclick = () => hearTTS(m.text || '')
+      el.appendChild(hb)
     }
   }
 }

@@ -426,6 +426,19 @@ Bun.serve({
       }
     }
 
+    // ── TTS direto (botão "ouvir" do PWA) ─────────────────────────────────
+    if (url.pathname === '/tts' && req.method === 'POST') {
+      return (async () => {
+        const body = await req.json() as { text?: string }
+        const text = (body.text ?? '').trim()
+        if (!text) return Response.json({ error: 'missing text' }, { status: 400 })
+        const audioUrl = await generateTTS(text)
+        if (!audioUrl) return Response.json({ error: 'tts unavailable (check ElevenLabs key)' }, { status: 503 })
+        const buf = readFileSync(join(OUTBOX_DIR, audioUrl.slice(7)))
+        return new Response(buf, { headers: { 'content-type': 'audio/mpeg', 'access-control-allow-origin': '*' } })
+      })()
+    }
+
     // ── CORS preflight ──────────────────────────────────────────────────
     if (req.method === 'OPTIONS') {
       return new Response(null, {

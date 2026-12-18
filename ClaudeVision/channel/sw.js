@@ -1,5 +1,5 @@
 // Service worker do VisionClaude PWA — shell offline-first, resto network-first.
-const CACHE = 'visionclaude-pwa-v1'
+const CACHE = 'visionclaude-pwa-v2'
 const SHELL = ['/phone', '/manifest.webmanifest']
 
 self.addEventListener('install', (e) => {

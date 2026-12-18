@@ -248,6 +248,29 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
 // Connect MCP over stdio
 await mcp.connect(new StdioServerTransport())
 
+// ── Bridge canal→CHICA (bus de entrada do cérebro autônomo) ───────────────
+const BRIDGE_CHICA = process.env.VISIONCLAUDE_BRIDGE_CHICA ?? 'http://localhost:8125'
+async function bridgeToChica(id: string, text: string, image?: { path: string; name: string; b64?: string }): Promise<string | undefined> {
+  if (BRIDGE_CHICA === 'off' || !text) return undefined
+  try {
+    const body: Record<string, unknown> = { message: text, clientTurnId: 'vc-' + id }
+    if (image) {
+      const b64 = image.b64 ?? readFileSync(image.path).toString('base64')
+      body.uploadedAttachment = { base64Data: b64, mime: 'image/jpeg', fileName: image.name, name: image.name }
+    }
+    const r = await fetch(BRIDGE_CHICA + '/api/chica-v2/erp-turn', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const j = (await r.json()) as { ok?: boolean; reply?: string }
+    return j && j.reply ? j.reply : undefined
+  } catch (e) {
+    log(`bridge chica: ${e}`)
+    return undefined
+  }
+}
+
 // ── Deliver messages from iOS to Claude ─────────────────────────────────────
 function deliver(
   id: string,
@@ -270,6 +293,14 @@ function deliver(
     },
   })
   log(`← ${source}: ${text.slice(0, 60)}${image ? ` [+image: ${image.name}]` : ''}`)
+  void (async () => {
+    const reply = await bridgeToChica(id, text, image)
+    if (reply) {
+      broadcast({ type: 'reply', id: 'bridge-' + id, text: reply })
+      logActivity({ ts: new Date().toISOString(), direction: 'out', source: 'chica-bridge', text: reply.slice(0, 100) })
+      log(`→ bridge chica: ${reply.slice(0, 80)}`)
+    }
+  })()
 }
 
 // ── HTTP + WebSocket Server ─────────────────────────────────────────────────

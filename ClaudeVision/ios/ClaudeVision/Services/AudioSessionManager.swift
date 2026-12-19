@@ -51,8 +51,14 @@ class AudioSessionManager {
 
         // Priority order: HFP first (best for mic), then any Bluetooth input
         let bluetoothTypes: [AVAudioSession.Port] = [.bluetoothHFP, .bluetoothA2DP, .bluetoothLE]
+        // Glasses go ahead of other headsets (e.g. AirPods) that are connected at the same time
+        let isGlasses = { (input: AVAudioSessionPortDescription) -> Bool in
+            let name = input.portName.lowercased()
+            return ["ray-ban", "oakley", "meta"].contains { name.contains($0) }
+        }
+        let orderedInputs = availableInputs.filter(isGlasses) + availableInputs.filter { !isGlasses($0) }
         for btType in bluetoothTypes {
-            for input in availableInputs {
+            for input in orderedInputs {
                 if input.portType == btType {
                     do {
                         try session.setPreferredInput(input)

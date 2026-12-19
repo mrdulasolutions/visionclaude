@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "visionclaude": {
-      "command": "bun",
-      "args": ["run", "/Users/mrdulasolutions/Desktop/Claude Repo/VisionClaude/ClaudeVision/channel/server.ts"]
+      "command": "${HOME}/.bun/bin/bun",
+      "args": ["run", "${CLAUDE_PROJECT_DIR:-.}/ClaudeVision/channel/server.ts"]
     }
   }
 }

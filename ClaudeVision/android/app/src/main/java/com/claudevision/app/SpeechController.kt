@@ -35,16 +35,22 @@ class SpeechController(private val context: Context) {
     /** BCP 47 tag to listen in, e.g. "ru-RU". Empty uses the phone's language. */
     var languageTag: String = ""
 
+    /** Listen through a connected Bluetooth headset, such as the glasses. */
+    var useHeadset = false
+
     var isListening = false
         private set
 
     private val handler = Handler(Looper.getMainLooper())
+    private val headset = HeadsetMicrophone(context)
     private var recognizer: SpeechRecognizer? = null
     private var partial = ""
     private var startedAt = 0L
     private var quickFailures = 0
     private val finishOnPause = Runnable { finish() }
     private val restart = Runnable { if (isListening) startRecognizer() }
+
+    fun isHeadsetConnected(): Boolean = headset.isConnected()
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
@@ -58,7 +64,7 @@ class SpeechController(private val context: Context) {
         partial = ""
         quickFailures = 0
         startedAt = SystemClock.elapsedRealtime()
-        startRecognizer()
+        if (useHeadset) headset.open { if (isListening) startRecognizer() } else startRecognizer()
     }
 
     /** Stops without sending anything. */
@@ -96,6 +102,7 @@ class SpeechController(private val context: Context) {
         handler.removeCallbacks(restart)
         isListening = false
         recognizer?.cancel()
+        headset.close()
     }
 
     private fun finish() {

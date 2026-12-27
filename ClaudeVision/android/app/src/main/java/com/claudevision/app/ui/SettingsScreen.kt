@@ -87,7 +87,7 @@ private val Secondary = Color.White.copy(alpha = 0.55f)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: SessionViewModel, onClose: () -> Unit) {
+fun SettingsScreen(vm: SessionViewModel, glassesActions: GlassesActions, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     var showAddMode by remember { mutableStateOf(false) }
 
@@ -117,15 +117,10 @@ fun SettingsScreen(vm: SessionViewModel, onClose: () -> Unit) {
             ConnectionSection(vm)
             ServerSection(vm)
             ModesSection(vm, onAdd = { showAddMode = true })
+            GlassesSection(vm, glassesActions)
             CameraSection(vm)
             VoiceSection(vm)
             ElevenLabsSection(vm)
-            Text(
-                "Glasses aren't supported on Android yet: this version uses the phone camera.",
-                color = Secondary,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 24.dp, start = 4.dp, end = 4.dp),
-            )
             Spacer(Modifier.height(32.dp))
         }
     }
@@ -214,7 +209,7 @@ private fun ServerSection(vm: SessionViewModel) {
         OutlinedTextField(
             value = config.host,
             onValueChange = { vm.updateConfig(vm.config.copy(host = it.trim())) },
-            label = { Text("Mac IP address") },
+            label = { Text("Mac IP address, or an https:// address") },
             placeholder = { Text("192.168.1.20") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
@@ -310,6 +305,34 @@ private fun ModesSection(vm: SessionViewModel, onAdd: () -> Unit) {
             Spacer(Modifier.width(6.dp))
             Text("Add custom mode")
         }
+    }
+}
+
+@Composable
+private fun GlassesSection(vm: SessionViewModel, actions: GlassesActions) {
+    val config = vm.config
+    Section(
+        "Ray-Ban Meta glasses",
+        footer = "Each question takes a photo with the glasses, and their light shows while the camera is ready. " +
+            "Needs the Meta AI app with Developer Mode on. Talking through the glasses works without it, " +
+            "with the phone's camera, once they are connected to the phone over Bluetooth.",
+    ) {
+        SwitchRow("Look through the glasses", config.useGlasses, vm::setUseGlasses)
+        if (config.useGlasses) GlassesStep(vm.glassesStatus, actions)
+        SwitchRow("Talk through the glasses", config.useHeadsetMic) {
+            vm.updateConfig(vm.config.copy(useHeadsetMic = it))
+        }
+        if (config.useHeadsetMic && !vm.headsetConnected) {
+            Text("No Bluetooth headset is connected, so the phone's microphone is used.", color = Secondary, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

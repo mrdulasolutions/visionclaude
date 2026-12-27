@@ -13,21 +13,30 @@ data class ClaudeConfig(
     val pauseThresholdSec: Float = 1.5f,
     /** BCP 47 tag for listening and the phone's voice, e.g. "ru-RU". Empty follows the phone's language. */
     val speechLanguage: String = "",
+    /** Look through Ray-Ban Meta glasses instead of the phone's camera. */
+    val useGlasses: Boolean = false,
+    /** Listen through a connected Bluetooth headset, such as the glasses. */
+    val useHeadsetMic: Boolean = false,
     val elevenLabsApiKey: String = "",
     val elevenLabsVoiceId: String = ElevenLabsVoice.DEFAULT_ID,
 ) {
-    /** `http://host:port/`, or null while the host is empty or not a valid address. */
+    /**
+     * `http://host:port/`, or null while the host is empty or not a valid address. An address
+     * typed with https:// (or wss://), such as one from `tailscale serve`, keeps its encryption
+     * and uses port 443 unless it names another.
+     */
     fun baseUrl(): HttpUrl? {
+        val secure = host.trim().substringBefore("://", "").lowercase() in setOf("https", "wss")
         var h = host.trim().substringAfter("://").substringBefore('/')
         if (h.isEmpty()) return null
-        var p = port
+        var p = if (secure) 443 else port
         // Accept "192.168.1.20:18790" pasted in one piece.
         if (h.count { it == ':' } == 1) {
             h.substringAfter(':').toIntOrNull()?.let { p = it }
             h = h.substringBefore(':')
         }
         return try {
-            HttpUrl.Builder().scheme("http").host(h).port(p).build()
+            HttpUrl.Builder().scheme(if (secure) "https" else "http").host(h).port(p).build()
         } catch (e: IllegalArgumentException) {
             null
         }
@@ -59,6 +68,8 @@ data class ClaudeConfig(
             .putFloat(KEY_JPEG_QUALITY, jpegQuality)
             .putFloat(KEY_PAUSE, pauseThresholdSec)
             .putString(KEY_SPEECH_LANGUAGE, speechLanguage)
+            .putBoolean(KEY_USE_GLASSES, useGlasses)
+            .putBoolean(KEY_HEADSET_MIC, useHeadsetMic)
             .putString(KEY_ELEVEN_KEY, elevenLabsApiKey)
             .putString(KEY_ELEVEN_VOICE, elevenLabsVoiceId)
             .apply()
@@ -74,6 +85,8 @@ data class ClaudeConfig(
         private const val KEY_JPEG_QUALITY = "jpeg_quality"
         private const val KEY_PAUSE = "pause_threshold_sec"
         private const val KEY_SPEECH_LANGUAGE = "speech_language"
+        private const val KEY_USE_GLASSES = "use_glasses"
+        private const val KEY_HEADSET_MIC = "headset_mic"
         private const val KEY_ELEVEN_KEY = "elevenlabs_api_key"
         private const val KEY_ELEVEN_VOICE = "elevenlabs_voice_id"
 
@@ -88,6 +101,8 @@ data class ClaudeConfig(
                 jpegQuality = p.getFloat(KEY_JPEG_QUALITY, d.jpegQuality),
                 pauseThresholdSec = p.getFloat(KEY_PAUSE, d.pauseThresholdSec),
                 speechLanguage = p.getString(KEY_SPEECH_LANGUAGE, d.speechLanguage) ?: d.speechLanguage,
+                useGlasses = p.getBoolean(KEY_USE_GLASSES, d.useGlasses),
+                useHeadsetMic = p.getBoolean(KEY_HEADSET_MIC, d.useHeadsetMic),
                 elevenLabsApiKey = p.getString(KEY_ELEVEN_KEY, d.elevenLabsApiKey) ?: d.elevenLabsApiKey,
                 elevenLabsVoiceId = p.getString(KEY_ELEVEN_VOICE, d.elevenLabsVoiceId) ?: d.elevenLabsVoiceId,
             )
@@ -103,6 +118,9 @@ data class SpeechLanguage(val tag: String, val name: String) {
             SpeechLanguage("uk-UA", "Українська"),
             SpeechLanguage("en-US", "English (US)"),
             SpeechLanguage("en-GB", "English (UK)"),
+            SpeechLanguage("en-IN", "English (India)"),
+            SpeechLanguage("hi-IN", "हिन्दी"),
+            SpeechLanguage("te-IN", "తెలుగు"),
             SpeechLanguage("de-DE", "Deutsch"),
             SpeechLanguage("fr-FR", "Français"),
             SpeechLanguage("es-ES", "Español"),

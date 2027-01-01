@@ -109,7 +109,7 @@ Open the VisionClaude app on your iPhone, go to **Settings**, and enter:
 
 Tap **Connect**. You should see a green status indicator — you're now talking directly to your Claude Code session.
 
-On an Android phone, build and install the app from `ClaudeVision/android` (its README has the steps) and enter the same values. It uses the phone's camera; Ray-Ban glasses aren't supported on Android yet.
+On an Android phone, build and install the app from `ClaudeVision/android` (its README has the steps) and enter the same values. It uses the phone's camera or Ray-Ban Meta glasses.
 
 ### Step 5: Start Talking
 
@@ -290,7 +290,7 @@ ClaudeVision/
 │   │   ├── skill-loader.ts     # SKILL.md auto-discovery
 │   │   └── routes/             # REST endpoints
 │   └── skills/                 # Built-in skills
-├── android/                    # Android app (Kotlin/Compose, phone camera)
+├── android/                    # Android app (Kotlin/Compose, phone camera or glasses)
 ├── ios/                        # iOS app (Swift/SwiftUI)
 │   ├── Models/                 # Config, API types
 │   ├── Services/               # Camera, speech, Ray-Ban, bridge

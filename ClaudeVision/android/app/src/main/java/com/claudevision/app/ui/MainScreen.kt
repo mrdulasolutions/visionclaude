@@ -120,6 +120,7 @@ fun MainScreen(
     cameraOn: Boolean,
     onOpenSettings: () -> Unit,
     onRequestPermissions: () -> Unit,
+    glassesActions: GlassesActions,
 ) {
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     Box(
@@ -127,7 +128,11 @@ fun MainScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        if (!cameraAllowed) NoCameraNotice(onRequestPermissions) else if (cameraOn) CameraPreview(vm)
+        when {
+            vm.config.useGlasses -> GlassesView(vm.glassesStatus, vm.glassesView, vm.glassesPhoto, glassesActions)
+            !cameraAllowed -> NoCameraNotice(onRequestPermissions)
+            cameraOn -> CameraPreview(vm)
+        }
 
         Box(
             Modifier

@@ -1,8 +1,10 @@
 package com.claudevision.app
 
+import android.app.Activity
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.graphics.Bitmap
 import android.util.Log
 import android.widget.Toast
 import androidx.camera.core.CameraSelector
@@ -64,11 +66,22 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var codeToast by mutableStateOf<DetectedCode?>(null)
         private set
+    var glassesStatus by mutableStateOf<GlassesStatus>(GlassesStatus.Off)
+        private set
+
+    /** What the glasses see now, for the screen. */
+    var glassesView by mutableStateOf<Bitmap?>(null)
+        private set
+
+    /** The last photo from the glasses, for the screen: what Claude was shown. */
+    var glassesPhoto by mutableStateOf<ByteArray?>(null)
+        private set
     var lensFacing by mutableStateOf(CameraSelector.LENS_FACING_BACK)
         private set
 
     val modes = ModeManager(app)
     val camera = CameraController(app)
+    private val glasses = GlassesCamera(app, viewModelScope)
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -90,7 +103,11 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
     /** Ends a wait for Claude that has gone on too long. */
     private var waitTimeout: Job? = null
 
+    /** Fetches a photo from the glasses for the message being sent. */
+    private var photoJob: Job? = null
+
     val speechAvailable: Boolean get() = speech.isAvailable()
+    val headsetConnected: Boolean get() = speech.isHeadsetConnected()
 
     init {
         applyCaptureSettings(config)
@@ -144,6 +161,8 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
             if (!(status == FrameStatus.Off && frameStatus is FrameStatus.Error)) frameStatus = status
         }
         camera.onCodeDetected = ::onCodeDetected
+        glasses.onStatus = { glassesStatus = it }
+        glasses.onFrame = { glassesView = it }
     }
 
     // Connection
@@ -195,13 +214,41 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onAppStarted() {
         inForeground = true
+        if (config.useGlasses && glassesAllowed) glasses.start()
     }
 
     fun onAppStopped() {
         inForeground = false
         // Android doesn't let a backgrounded app keep the microphone without a foreground service.
         if (speech.isListening) speech.stop()
+        // Streaming in the background would drain the glasses for photos nobody can ask for.
+        glasses.stop()
     }
+
+    // Glasses
+
+    /** Android's permission to talk to Bluetooth devices, which the glasses need. */
+    private var glassesAllowed = false
+
+    fun onBluetoothChecked(allowed: Boolean) {
+        glassesAllowed = allowed
+        if (!config.useGlasses) return
+        if (allowed) glasses.start()
+        else errorMessage = "Allow nearby devices for VisionClaude in Android's settings to use the glasses"
+    }
+
+    fun setUseGlasses(on: Boolean) {
+        // The glasses are a headset too, so talking through them is the natural start.
+        updateConfig(config.copy(useGlasses = on, useHeadsetMic = on || config.useHeadsetMic))
+        glassesPhoto = null
+        if (!on) glasses.stop()
+    }
+
+    fun connectGlasses(activity: Activity) = glasses.register(activity)
+
+    fun updateGlasses(activity: Activity) = glasses.update(activity)
+
+    fun retryGlasses() = glasses.retry()
 
     suspend fun testConnection(): String {
         val candidate = config
@@ -238,6 +285,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         speech.pauseThresholdMs = (c.pauseThresholdSec * 1000).toLong()
         speech.languageTag = c.speechLanguage
         voice.languageTag = c.speechLanguage
+        speech.useHeadset = c.useHeadsetMic
     }
 
     fun flipCamera() {
@@ -286,6 +334,8 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         isProcessing = false
         waitTimeout?.cancel()
         waitTimeout = null
+        photoJob?.cancel()
+        photoJob = null
     }
 
     // Messages
@@ -347,14 +397,28 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         val mode = modes.activeMode
         // The mode prompts are English; without this Claude tends to answer Russian speech in English.
         val fullText = "[Mode: ${mode.name}] ${mode.systemPrompt} $REPLY_LANGUAGE\n\nUser: $text"
-        val image = camera.latestJpeg
+        if (!config.useGlasses) {
+            deliver(fullText, camera.latestJpeg, SOURCE)
+            return true
+        }
+        photoJob = viewModelScope.launch {
+            val photo = glasses.takePhoto((config.jpegQuality * 100).roundToInt())
+            photoJob = null
+            glassesPhoto = photo
+            // Said outright, or Claude may describe something it was never shown.
+            deliver(if (photo != null) fullText else "$fullText\n\n$NO_PHOTO", photo, SOURCE_GLASSES)
+        }
+        return true
+    }
+
+    private fun deliver(fullText: String, image: ByteArray?, source: String) {
         // The server the socket is connected to, even if Settings has a new address since.
         val target = channelConfig ?: config
         if (image != null && image.size > UPLOAD_THRESHOLD_BYTES) {
             // Large frames go as multipart, like the iOS app, to avoid base64 over the socket.
             viewModelScope.launch {
                 val upload = withContext(Dispatchers.IO) {
-                    runCatching { channel.upload(target, fullText, image, SOURCE) }
+                    runCatching { channel.upload(target, fullText, image, source) }
                 }
                 val e = upload.exceptionOrNull() ?: return@launch
                 if (e.mayHaveReachedMac()) {
@@ -364,13 +428,12 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
                     errorMessage = "The Mac may not have received that. If Claude doesn't answer, ask again."
                 } else {
                     Log.w(TAG, "Upload failed, sending over the WebSocket", e)
-                    if (!channel.send(fullText, image, SOURCE)) sendFailed()
+                    if (!channel.send(fullText, image, source)) sendFailed()
                 }
             }
-        } else if (!channel.send(fullText, image, SOURCE)) {
+        } else if (!channel.send(fullText, image, source)) {
             sendFailed()
         }
-        return true
     }
 
     /**
@@ -447,6 +510,7 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         speech.destroy()
         voice.release()
         camera.release()
+        glasses.stop()
     }
 
     companion object {
@@ -454,6 +518,10 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
 
         /** What the channel sees as the message's source (the iOS app sends "iphone"). */
         const val SOURCE = "android"
+
+        /** The same name the iOS app uses for the glasses, which the channel already knows. */
+        const val SOURCE_GLASSES = "rayban"
+        private const val NO_PHOTO = "(The glasses' camera gave no photo for this message, so there is nothing to look at.)"
         private const val UPLOAD_THRESHOLD_BYTES = 100_000
         private const val WAIT_TIMEOUT_MS = 3 * 60_000L
         private const val REPLY_LANGUAGE = "Reply in the language the user speaks."

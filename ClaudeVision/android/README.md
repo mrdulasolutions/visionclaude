@@ -4,13 +4,13 @@ An Android version of the [VisionClaude](https://github.com/mrdulasolutions/visi
 
 The app talks to the same channel server as the iPhone app (`ClaudeVision/channel/server.ts`). Nothing changes on the Mac.
 
-This version uses the phone camera only. Meta Ray-Ban glasses are not supported yet.
+It can look through the phone's camera or through Ray-Ban Meta glasses.
 
 ## What you need
 
 - The VisionClaude channel running on your Mac (steps 1–3 of the main README): Claude Code started with `--dangerously-load-development-channels "server:visionclaude"`.
-- An Android phone on Android 8.0 or newer, on the same Wi-Fi as the Mac.
-- To build: JDK 17 or 21 and the Android SDK (platform 34). Android Studio has both.
+- An Android phone on Android 10 or newer (Meta's glasses toolkit needs it), on the same Wi-Fi as the Mac.
+- To build: JDK 17 or newer and the Android SDK (platform 37). A current Android Studio has both.
 
 ## Build and install
 
@@ -22,8 +22,6 @@ From the command line, with the Android SDK in `local.properties` (`sdk.dir=/pat
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)   # or your JDK 17/21 path
 ./gradlew installRelease
 ```
-
-The wrapper uses Gradle 8.9, which can't run on Java 23 or newer.
 
 Install the release build on a phone. It is shrunk and optimized with R8 and scrolls smoothly; the debug build (`installDebug`) is several times slower in Compose and stutters. The release build is signed with your local debug key, so it installs without a keystore and replaces a debug install in place.
 
@@ -37,19 +35,38 @@ If you change the address or the token while connected, the app reconnects with 
 
 Tap the round button and speak. After a short pause the app sends what you said, with the latest camera frame, to Claude Code. The reply shows on screen and is read aloud, then the app listens again. You can also type, or tap one of the suggested questions that appear when you switch modes.
 
+You can also enter an `https://` address, for example one from `tailscale serve`. The app then connects with encryption, on port 443 unless the address names another, and works away from home.
+
+## Use Ray-Ban Meta glasses
+
+Works with the glasses that Meta's [Device Access Toolkit](https://github.com/facebook/meta-wearables-dat-android) supports, including Ray-Ban Meta Gen 1 and Gen 2.
+
+1. Update the glasses in the Meta AI app.
+2. Turn on Developer Mode there: Settings → App Info, tap the version number five times, then switch it on. Since December 9, 2026 Meta asks for a [verified developer account](https://wearables.developer.meta.com/docs/develop/verification/) first.
+3. In this app, Settings → **Look through the glasses**, and allow nearby devices.
+4. Follow the button: **Open Meta AI** connects the app, then **Ask Meta AI** allows the camera. **Update in Meta AI** appears if the toolkit software on the glasses is too old.
+
+The screen shows the glasses' live view. After opening, the app looks for the glasses for up to 20 seconds before it says they are off or out of reach.
+
+Each question takes one photo with the glasses, scaled to 1568 pixels on the long side, and Claude sees it with `source="rayban"`. If the glasses give no photo, the message says so, so Claude doesn't describe something it wasn't shown. The glasses' light is on while their camera is ready, and the camera stops when you leave the app.
+
+**Talk through the glasses** listens through any connected Bluetooth headset and works without Developer Mode, together with the phone's camera (Android 12 or newer; before that the phone's microphone is used). Replies come from the glasses' speakers whenever they are the phone's sound output.
+
 ## How it maps to the iPhone app
 
 | iPhone (Swift) | Android (Kotlin) |
 |---|---|
 | `ClaudeBridge` | `ChannelClient`: OkHttp WebSocket to `/ws`, `POST /upload` for frames over 100 KB, reconnects 5 times |
 | `CameraManager` | `CameraController`: CameraX at 1080p, an upright JPEG every frame interval, ML Kit for QR and barcodes |
+| `RayBanManager` | `GlassesCamera`: Meta's toolkit; a small live view, and one full photo per question instead of the latest video frame |
 | `SpeechManager` (speech to text) | `SpeechController`: Android `SpeechRecognizer` with the same pause-to-send timer |
+| `AudioSessionManager` | `HeadsetMicrophone`: holds the headset only while listening, so replies keep full sound quality |
 | `SpeechManager` (voice) | `VoiceOutput`: plays the Mac's ElevenLabs MP3, or calls ElevenLabs from the phone, or uses the phone's text-to-speech |
 | `SessionViewModel` | `SessionViewModel` |
 | `VisionMode`, `ModeManager` | Same names. The nine built-in modes and their prompts are the same |
 | SwiftUI views | Jetpack Compose (`ui/`) |
 
-Messages reach Claude Code with `source="android"` (the iPhone sends `"iphone"`).
+Messages reach Claude Code with `source="android"` (the iPhone sends `"iphone"`), or `"rayban"` with the glasses on.
 
 ## Differences from the iPhone app
 
@@ -62,12 +79,11 @@ Messages reach Claude Code with `source="android"` (the iPhone sends `"iphone"`)
 - **A barcode held in view** is reported once, not every 3 seconds.
 - **Test connection** also checks the token, not only that the server answers.
 - **Gateway mode** (the REST server in `ClaudeVision/server`) isn't included. The iPhone app connects only through the channel too.
-- **The third button** flips between the back and front cameras, instead of switching to glasses.
+- **The third button** flips between the back and front cameras. Glasses are switched on in Settings.
 
 ## Not done yet
 
-- Meta Ray-Ban glasses, through Meta's Wearables Device Access Toolkit for Android, with the glasses' microphone over Bluetooth.
-- Listening in the background.
+- Listening in the background, so the phone's screen has to be on while you talk through the glasses.
 
 ## Tests
 

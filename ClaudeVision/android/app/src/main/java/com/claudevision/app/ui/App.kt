@@ -1,8 +1,11 @@
 package com.claudevision.app.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -17,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -25,11 +29,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.claudevision.app.SessionState
 import com.claudevision.app.SessionViewModel
+import com.meta.wearable.dat.core.Wearables
+import com.meta.wearable.dat.core.types.Permission
 import kotlinx.coroutines.delay
 
 @Composable
 fun VisionClaudeApp(vm: SessionViewModel = viewModel()) {
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
     var cameraAllowed by remember { mutableStateOf(context.has(Manifest.permission.CAMERA)) }
     // First launch: there is no Mac address yet, so start in Settings.
     var showSettings by rememberSaveable { mutableStateOf(vm.config.baseUrl() == null) }
@@ -43,6 +50,27 @@ fun VisionClaudeApp(vm: SessionViewModel = viewModel()) {
     val requestPermissions = {
         permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
     }
+
+    val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        vm.onBluetoothChecked(it)
+    }
+    // Before Android 12 the glasses need no permission of their own.
+    val needsBluetooth = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    LaunchedEffect(vm.config.useGlasses) {
+        if (!vm.config.useGlasses) return@LaunchedEffect
+        if (!needsBluetooth || context.has(Manifest.permission.BLUETOOTH_CONNECT)) vm.onBluetoothChecked(true)
+        else bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+    }
+    // Meta AI asks the person whether this app may use the glasses' camera.
+    val glassesCameraLauncher = rememberLauncherForActivityResult(Wearables.RequestPermissionContract()) {
+        vm.retryGlasses()
+    }
+    val glassesActions = GlassesActions(
+        connect = { context.activity()?.let(vm::connectGlasses) },
+        allowCamera = { glassesCameraLauncher.launch(Permission.CAMERA) },
+        update = { context.activity()?.let(vm::updateGlasses) },
+        retry = vm::retryGlasses,
+    )
 
     LaunchedEffect(Unit) {
         if (context.has(Manifest.permission.CAMERA) && context.has(Manifest.permission.RECORD_AUDIO)) {
@@ -83,12 +111,18 @@ fun VisionClaudeApp(vm: SessionViewModel = viewModel()) {
             vm = vm,
             cameraAllowed = cameraAllowed,
             cameraOn = !showSettings,
-            onOpenSettings = { showSettings = true },
+            onOpenSettings = {
+                // Otherwise the keyboard stays up over Settings and types into the hidden message.
+                focus.clearFocus()
+                showSettings = true
+            },
             onRequestPermissions = requestPermissions,
+            glassesActions = glassesActions,
         )
         if (showSettings) {
             SettingsScreen(
                 vm = vm,
+                glassesActions = glassesActions,
                 onClose = {
                     showSettings = false
                     vm.onSettingsClosed()
@@ -102,3 +136,9 @@ private const val KEEP_SCREEN_ON_AFTER_MS = 60_000L
 
 private fun Context.has(permission: String) =
     ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+private tailrec fun Context.activity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.activity()
+    else -> null
+}

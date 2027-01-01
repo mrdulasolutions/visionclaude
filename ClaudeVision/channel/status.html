@@ -95,7 +95,7 @@
   </div>
 
   <div class="card">
-    <div class="card-header"><span class="icon">▸</span> 📱 iOS APP CONNECTION</div>
+    <div class="card-header"><span class="icon">▸</span> 📱 PHONE APP CONNECTION</div>
     <div class="status-row"><span class="status-label">Host (Mac IP)</span><span class="status-value blurred" style="color:#4ade80;cursor:pointer" id="ip" onclick="copy('ip')">detecting...</span></div>
     <div class="status-row"><span class="status-label">Port</span><span class="status-value" id="port-display">18790</span></div>
     <div class="status-row"><span class="status-label">WebSocket</span><span class="status-value blurred" id="ws-url" style="font-size:11px">ws://...</span></div>
@@ -107,8 +107,8 @@
   </div>
 
   <div class="card">
-    <div class="card-header"><span class="icon">▸</span> 💬 SEND TO PHONE VIA iMESSAGE</div>
-    <div style="font-size:11px;color:#666;margin-bottom:8px;">Send connection details or a custom message to your iPhone via iMessage. No SIM required on Mac — uses your Apple ID.</div>
+    <div class="card-header"><span class="icon">▸</span> 💬 SEND TO iPHONE VIA iMESSAGE</div>
+    <div style="font-size:11px;color:#666;margin-bottom:8px;">iPhone only: send connection details or a custom message via iMessage. No SIM required on Mac — uses your Apple ID. Android phones can't receive iMessage, and the Mac's clipboard doesn't reach them: type the IP and the token shown above into the app's Settings.</div>
     <div class="msg-row">
       <input class="msg-input" id="sms-phone" placeholder="Phone number or Apple ID email..." style="max-width:200px" value="">
       <button class="btn btn-primary" onclick="sendQuickSetup()" id="sms-quick-btn">Send Setup Info</button>
@@ -128,7 +128,7 @@
       <button class="btn" onclick="saveElevenKey()">Save & Apply</button>
     </div>
     <div id="eleven-status" style="font-size:11px;color:#666;margin-top:6px;min-height:16px;">Checking...</div>
-    <div style="font-size:10px;color:#444;margin-top:8px;">Get a free key at <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" style="color:#E87B35">elevenlabs.io</a> — enables natural voice responses. Without it, Apple's built-in TTS is used.</div>
+    <div style="font-size:10px;color:#444;margin-top:8px;">Get a free key at <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" style="color:#E87B35">elevenlabs.io</a> — enables natural voice responses. Without it, the phone's built-in voice is used.</div>
   </div>
 
   <!-- Help / Quick Reference -->
@@ -136,8 +136,8 @@
     <div class="card-header"><span class="icon">▸</span> 📖 QUICK REFERENCE</div>
     <div style="font-size:11px;line-height:1.8;color:#888;">
       <div style="margin-bottom:8px;color:#c0c0c0;font-size:12px;">Getting Started</div>
-      <div>1. Copy the <span style="color:#E87B35">Token</span> and <span style="color:#4ade80">Host IP</span> above</div>
-      <div>2. Open VisionClaude on your iPhone → <span style="color:#c0c0c0">Settings</span></div>
+      <div>1. Copy the <span style="color:#E87B35">Token</span> and <span style="color:#4ade80">Host IP</span> above (on Android, read them off this page and type them in)</div>
+      <div>2. Open VisionClaude on your iPhone or Android phone → <span style="color:#c0c0c0">Settings</span></div>
       <div>3. Enter Host, Port (<span style="color:#c0c0c0">18790</span>), and Channel Token</div>
       <div>4. Tap <span style="color:#c0c0c0">Connect</span> → green status = ready</div>
       <div>5. Point camera and speak — Claude sees + responds</div>
@@ -154,7 +154,7 @@
       <div><span style="color:#E87B35;">App won't connect?</span> Make sure phone and Mac are on the same WiFi network</div>
       <div><span style="color:#E87B35;">401 errors?</span> Token in app must match the one shown above</div>
       <div><span style="color:#E87B35;">No voice response?</span> Add your ElevenLabs key above, or check volume</div>
-      <div><span style="color:#E87B35;">Glasses not streaming?</span> Enable Developer Mode in Meta AI app → restart glasses</div>
+      <div><span style="color:#E87B35;">Glasses not streaming? (iPhone)</span> Enable Developer Mode in Meta AI app → restart glasses</div>
       <div><span style="color:#E87B35;">Port in use?</span> <code style="background:#1a1a1a;padding:1px 6px;border-radius:3px;font-size:10px;color:#E87B35;">lsof -ti:18790 | xargs kill -9</code></div>
     </div>
   </div>
@@ -170,7 +170,7 @@
 var TOKEN='';
 fetch('/token').then(r=>r.json()).then(d=>{TOKEN=d.token;document.getElementById('token').textContent=d.token}).catch(()=>{document.getElementById('token').textContent='Open from localhost to see token'});
 fetch('/local-ip').then(r=>r.json()).then(d=>{var ip=d.preferred||'unknown';document.getElementById('ip').textContent=ip;document.getElementById('ws-url').textContent='ws://'+ip+':'+document.getElementById('port').textContent+'/ws'}).catch(()=>{document.getElementById('ip').textContent='Run: ifconfig | grep inet'});
-fetch('/health').then(r=>r.json()).then(d=>{document.getElementById('tts-status').innerHTML=d.tts?'<span class="dot dot-green"></span>ElevenLabs':'<span class="dot dot-yellow"></span>Apple (add key below)';document.getElementById('clients').innerHTML='<span class="dot '+(d.clients>0?'dot-green':'dot-yellow')+'"></span>'+d.clients+' connected';document.getElementById('eleven-status').textContent=d.tts?'Key configured ✅':'No key set — using Apple TTS'}).catch(()=>{});
+fetch('/health').then(r=>r.json()).then(d=>{document.getElementById('tts-status').innerHTML=d.tts?'<span class="dot dot-green"></span>ElevenLabs':'<span class="dot dot-yellow"></span>Phone voice (add key below)';document.getElementById('clients').innerHTML='<span class="dot '+(d.clients>0?'dot-green':'dot-yellow')+'"></span>'+d.clients+' connected';document.getElementById('eleven-status').textContent=d.tts?'Key configured ✅':'No key set — using the phone voice'}).catch(()=>{});
 setInterval(()=>{fetch('/health').then(r=>r.json()).then(d=>{document.getElementById('clients').innerHTML='<span class="dot '+(d.clients>0?'dot-green':'dot-yellow')+'"></span>'+d.clients+' connected'}).catch(()=>{})},3000);
 
 function copy(id){var t=document.getElementById(id).textContent;navigator.clipboard.writeText(t).then(()=>{var btn=document.getElementById('copy-'+id+'-btn');if(btn){var o=btn.textContent;btn.textContent='✅ Copied!';setTimeout(()=>btn.textContent=o,2000)}})}

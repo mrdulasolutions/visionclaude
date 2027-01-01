@@ -58,6 +58,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>bluetooth-central</string>
 		<string>bluetooth-peripheral</string>
 		<string>external-accessory</string>
 	</array>
@@ -79,9 +80,9 @@
 		<key>AppLinkURLScheme</key>
 		<string>claudevision://</string>
 		<key>MetaAppID</key>
-		<string>925481547016740</string>
+		<string>$(META_APP_ID)</string>
 		<key>ClientToken</key>
-		<string>AR|925481547016740|1308aa9551a5f26ffb9763a60110d88a</string>
+		<string>$(CLIENT_TOKEN)</string>
 		<key>TeamID</key>
 		<string>$(DEVELOPMENT_TEAM)</string>
 		<key>Analytics</key>

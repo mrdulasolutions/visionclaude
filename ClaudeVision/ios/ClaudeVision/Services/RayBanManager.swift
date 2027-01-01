@@ -25,12 +25,11 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     @Published var isRegistered: Bool = false
 
     // DAT SDK
-    private var streamSession: StreamSession?
-    private var deviceSelector: AutoDeviceSelector?
-    private var stateToken: AnyListenerToken?
-    private var frameToken: AnyListenerToken?
-    private var errorToken: AnyListenerToken?
+    private var deviceSession: DeviceSession?
+    private var camera: Camera?
+    private var streamTokens: [any AnyListenerToken] = []
     private var deviceMonitorTask: Task<Void, Never>?
+    private var sessionTask: Task<Void, Never>?
     private var registrationTask: Task<Void, Never>?
 
     private var frameInterval: TimeInterval = 1.0
@@ -103,6 +102,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     func start() throws {
         guard !isRunning else { return }
+        stop()
 
         // Re-check registration state directly from SDK
         let currentState = Wearables.shared.registrationState
@@ -119,142 +119,195 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         }
 
         connectionStatus = .connecting
-        print("[RayBan] Starting stream session...")
+        print("[RayBan] Starting device session...")
 
-        let wearables = Wearables.shared
-        let selector = AutoDeviceSelector(wearables: wearables)
-        self.deviceSelector = selector
+        let selector = AutoDeviceSelector(wearables: Wearables.shared)
 
-        // Stream at 30fps, high resolution (720x1280)
-        let config = StreamSessionConfig(
-            videoCodec: .raw,
-            resolution: .high,
-            frameRate: 30
-        )
-        let session = StreamSession(streamSessionConfig: config, deviceSelector: selector)
-        self.streamSession = session
-
-        // Monitor device availability
-        deviceMonitorTask = Task { @MainActor in
-            for await device in selector.activeDeviceStream() {
-                self.hasActiveDevice = device != nil
-                if device != nil {
-                    self.glassesName = "Ray-Ban Meta"
-                    print("[RayBan] Device active")
-                } else {
-                    self.glassesName = "No Device"
-                    print("[RayBan] No active device")
-                }
+        deviceMonitorTask = Task { @MainActor [weak self] in
+            for await deviceId in selector.activeDeviceStream() {
+                guard let self, !Task.isCancelled else { return }
+                self.hasActiveDevice = deviceId != nil
+                let device = deviceId.flatMap { Wearables.shared.deviceForIdentifier($0) }
+                self.glassesName = device?.nameOrId() ?? "No Device"
+                print("[RayBan] Active device: \(self.glassesName) type=\(device?.deviceType().rawValue ?? "none")")
             }
         }
 
-        // State changes
-        stateToken = session.statePublisher.listen { [weak self] (state: StreamSessionState) in
+        // stop() is asynchronous on the glasses, and only one session may exist at a time.
+        let previousSession = deviceSession
+        deviceSession = nil
+        sessionTask = Task { @MainActor [weak self] in
+            if let previousSession {
+                for await state in previousSession.stateStream() where state == .stopped { break }
+            }
+            guard !Task.isCancelled else { return }
+            await self?.runSession(selector: selector)
+        }
+    }
+
+    /// Waits for glasses, obtains camera permission, then streams until the session stops.
+    private func runSession(selector: AutoDeviceSelector) async {
+        let wearables = Wearables.shared
+        do {
+            // createSession throws noEligibleDevice until the selector has found the glasses.
+            var deviceId: DeviceIdentifier?
+            for await candidate in selector.activeDeviceStream() {
+                if let candidate {
+                    deviceId = candidate
+                    break
+                }
+            }
+            guard !Task.isCancelled, let deviceId else { return }
+
+            if wearables.deviceForIdentifier(deviceId)?.compatibility() == .deviceUpdateRequired {
+                fail("Glasses need a software update. Update them in the Meta AI app.")
+                return
+            }
+
+            var permission = try await wearables.checkPermissionStatus(.camera)
+            if permission != .granted {
+                print("[RayBan] Requesting camera permission (will open Meta AI)...")
+                permission = try await wearables.requestPermission(.camera)
+            }
+            guard !Task.isCancelled else { return }
+            guard permission == .granted else {
+                fail("Camera permission denied. Grant in Meta AI app.")
+                return
+            }
+
+            let session = try wearables.createSession(deviceSelector: selector)
+            deviceSession = session
+            streamTokens.append(session.errorPublisher.listen { [weak self] error in
+                Task { @MainActor [weak self] in
+                    guard let self, self.deviceSession === session else { return }
+                    // Version-range warning only; the session carries on.
+                    if error == .dwaOutOfStuRange {
+                        print("[RayBan] Warning: \(error.description)")
+                        return
+                    }
+                    self.fail(self.formatError(error))
+                }
+            })
+
+            // Subscribe before start() so no transition is missed.
+            let states = session.stateStream()
+            try session.start()
+            for await state in states {
+                guard !Task.isCancelled else { return }
+                print("[RayBan] Session state: \(state.description)")
+                switch state {
+                case .started:
+                    if camera == nil { try startCamera(on: session) }
+                case .paused:
+                    connectionStatus = .connecting
+                default:
+                    break
+                }
+            }
+            guard !Task.isCancelled else { return }
+            sessionEnded()
+        } catch {
+            guard !Task.isCancelled else { return }
+            let message = (error as? DeviceSessionError).map(formatError) ?? error.localizedDescription
+            fail(message)
+            deviceSession?.stop()
+            sessionEnded()
+        }
+    }
+
+    private func startCamera(on session: DeviceSession) throws {
+        // Stream at 30fps, high resolution (720x1280)
+        let config = StreamConfiguration(videoCodec: .raw, resolution: .high, frameRate: 30)
+        guard let camera = try session.addCamera(config: config) else {
+            fail("Could not open the glasses camera. Try again.")
+            return
+        }
+        self.camera = camera
+        let stream = camera.stream
+
+        streamTokens.append(stream.statePublisher.listen { [weak self] state in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                print("[RayBan] State: \(state)")
+                guard let self, self.camera === camera else { return }
+                print("[RayBan] Stream state: \(state)")
                 switch state {
                 case .streaming:
                     self.isRunning = true
                     self.connectionStatus = .connected
                 case .stopped:
                     self.isRunning = false
+                    self.clearFrames()
+                    if case .error = self.connectionStatus { break }
                     self.connectionStatus = .disconnected
-                case .waitingForDevice:
+                default:
                     self.connectionStatus = .connecting
-                case .starting:
-                    self.connectionStatus = .connecting
-                case .stopping:
-                    self.connectionStatus = .connecting
-                case .paused:
-                    self.connectionStatus = .connecting
-                @unknown default:
-                    break
                 }
             }
-        }
+        })
 
-        // Video frames
-        frameToken = session.videoFramePublisher.listen { [weak self] (videoFrame: VideoFrame) in
+        streamTokens.append(stream.videoFramePublisher.listen { [weak self] videoFrame in
+            guard let image = videoFrame.makeUIImage() else { return }
             Task { @MainActor [weak self] in
-                guard let self else { return }
-
-                guard let uiImage = videoFrame.makeUIImage() else { return }
-
-                // Always update preview
-                self.latestImage = uiImage
-                self.frameCount += 1
-
-                // Throttle JPEG for Claude
-                let now = Date()
-                if now.timeIntervalSince(self.lastCaptureTime) >= self.frameInterval {
-                    self.lastCaptureTime = now
-                    if let jpegData = uiImage.jpegData(compressionQuality: self.jpegQuality) {
-                        self.latestFrame = jpegData
-                        print("[RayBan] Captured JPEG frame (\(jpegData.count) bytes)")
-                    }
-                }
+                guard let self, self.camera === camera else { return }
+                self.handleFrame(image)
             }
-        }
+        })
 
-        // Errors
-        errorToken = session.errorPublisher.listen { [weak self] (error: StreamSessionError) in
+        streamTokens.append(stream.errorPublisher.listen { [weak self] error in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                let msg = self.formatError(error)
-                print("[RayBan] Error: \(msg)")
-                self.connectionStatus = .error(msg)
+                guard let self, self.camera === camera else { return }
+                self.fail(self.formatError(error))
             }
-        }
+        })
 
-        // Request camera permission THEN start (matches VisionClaw pattern)
-        Task {
-            do {
-                let wearables = Wearables.shared
-                print("[RayBan] Checking camera permission...")
-                let status = try await wearables.checkPermissionStatus(.camera)
-                print("[RayBan] Camera permission status: \(status)")
-                if status == .granted {
-                    print("[RayBan] Camera permission already granted — starting session")
-                    await session.start()
-                    print("[RayBan] Session start() returned, state: \(session.state)")
-                    return
-                }
+        stream.start()
+    }
 
-                print("[RayBan] Requesting camera permission (will open Meta AI)...")
-                let result = try await wearables.requestPermission(.camera)
-                print("[RayBan] Permission result: \(result)")
-                if result == .granted {
-                    print("[RayBan] Camera permission granted — starting session")
-                    await session.start()
-                    print("[RayBan] Session start() returned, state: \(session.state)")
-                } else {
-                    print("[RayBan] Camera permission denied by user")
-                    self.connectionStatus = .error("Camera permission denied. Grant in Meta AI app.")
-                }
-            } catch {
-                print("[RayBan] Permission error: \(error)")
-                // Try starting anyway — Developer Mode may bypass permissions
-                print("[RayBan] Attempting session start despite permission error...")
-                await session.start()
-                print("[RayBan] Fallback session start() returned, state: \(session.state)")
-            }
+    private func handleFrame(_ image: UIImage) {
+        // Always update preview
+        latestImage = image
+        frameCount += 1
+
+        // Throttle JPEG for Claude
+        let now = Date()
+        guard now.timeIntervalSince(lastCaptureTime) >= frameInterval else { return }
+        lastCaptureTime = now
+        if let jpegData = image.jpegData(compressionQuality: jpegQuality) {
+            latestFrame = jpegData
         }
     }
 
-    func stop() {
-        Task { await streamSession?.stop() }
-        stateToken = nil
-        frameToken = nil
-        errorToken = nil
-        deviceMonitorTask?.cancel()
-        deviceMonitorTask = nil
-        streamSession = nil
-        deviceSelector = nil
-        isRunning = false
-        connectionStatus = .disconnected
+    private func fail(_ message: String) {
+        print("[RayBan] Error: \(message)")
+        connectionStatus = .error(message)
+    }
+
+    /// Drop frames so a question asked after the stream ends is never answered from a stale image.
+    private func clearFrames() {
         latestFrame = nil
         latestImage = nil
+    }
+
+    private func sessionEnded() {
+        streamTokens.removeAll()
+        camera = nil
+        isRunning = false
+        clearFrames()
+        if case .error = connectionStatus { return }
+        connectionStatus = .disconnected
+    }
+
+    func stop() {
+        sessionTask?.cancel()
+        sessionTask = nil
+        deviceMonitorTask?.cancel()
+        deviceMonitorTask = nil
+        // Keep the reference: the next start() waits for this session to finish stopping.
+        deviceSession?.stop()
+        streamTokens.removeAll()
+        camera = nil
+        isRunning = false
+        connectionStatus = .disconnected
+        clearFrames()
         glassesName = "Not Connected"
         hasActiveDevice = false
     }
@@ -271,17 +324,26 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     // MARK: - Error Formatting
 
-    private func formatError(_ error: StreamSessionError) -> String {
+    private func formatError(_ error: StreamError) -> String {
         switch error {
         case .deviceNotFound: return "Glasses not found. Power on and open hinges."
         case .deviceNotConnected: return "Glasses disconnected. Check Bluetooth."
         case .permissionDenied: return "Camera permission denied. Grant in Meta AI app Settings."
         case .hingesClosed: return "Open the glasses hinges to stream."
-        case .thermalCritical: return "Glasses overheating. Streaming paused."
+        case .thermalHot: return "Glasses overheating. Let them cool down."
+        case .batteryLow: return "Glasses battery too low to stream."
         case .timeout: return "Connection timed out. Try again."
-        case .videoStreamingError: return "Video stream failed. Restart app."
-        case .internalError: return "Internal SDK error. Restart app."
-        @unknown default: return "Unknown glasses error."
+        default: return error.description
+        }
+    }
+
+    private func formatError(_ error: DeviceSessionError) -> String {
+        switch error {
+        case .noEligibleDevice: return "Glasses not found. Power on and open hinges."
+        case .deviceNotWorn: return "Put the glasses on, then try again."
+        case .notRegistered: return "Tap 'Connect Glasses' in Settings to register with Meta AI first."
+        case .datAppOnTheGlassesUpdateRequired: return "Update the glasses integration in Meta AI → App connections."
+        default: return error.description
         }
     }
 }

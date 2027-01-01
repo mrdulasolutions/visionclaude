@@ -2,13 +2,13 @@ name: ClaudeVision
 options:
   bundleIdPrefix: com.claudevision
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "17.2"
   xcodeVersion: "26.0"
 
 packages:
   meta-wearables-dat-ios:
-    url: https://github.com/facebook/meta-wearables-dat-ios
-    from: "0.5.0"
+    url: https://github.com/meta/meta-wearables-dat-ios
+    from: "1.2.0"
 
 targets:
   ClaudeVision:

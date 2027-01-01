@@ -1,3 +1,14 @@
+> [!IMPORTANT]
+> **VisionClaude has evolved into [VisionX](https://github.com/mrdulasolutions/VisionX)!**
+>
+> This repository (`visionclaude`) is now **archived (read-only)** so existing clones, forks, and downstream setups continue to work without breaking.
+>
+> All active development has moved to **[github.com/mrdulasolutions/VisionX](https://github.com/mrdulasolutions/VisionX)**, which adds:
+> - **Multi-Agent Support:** Works with **Claude Code**, **OpenAI Codex CLI**, **OpenCode**, **Grok Build**, **Gemini CLI**, **Cursor**, **Antigravity**, and direct APIs (Anthropic, OpenAI, xAI, Ollama) via a unified Node.js 22+ Hub.
+> - **Expanded Hardware:** iPhone, Android, **Meta Ray-Ban & Oakley Meta HSTN** (DAT SDK 1.2.0), and **Mentra Live & Display** smart glasses.
+> - **Magical 1-Prompt Setup & QR Pairing:** Tell your agent to set up VisionX, scan the terminal QR code (`visionx://pair?...`), and you're connected — optimized for **Rex**, **Ghostty**, and **tmux**.
+> - **Seamless Migration:** See the [VisionX Migration Guide](https://github.com/mrdulasolutions/VisionX/blob/main/docs/migration.md) (`~/.visionx` automatically reads existing `~/.claude/channels/visionclaude` tokens/config).
+
 <h1 align="center">
 <pre>
 <span style="color:#FF9500">██╗   ██╗██╗███████╗██╗ ██████╗ ███╗   ██╗</span>

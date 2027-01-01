@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **VisionClaude has evolved into [VisionX](https://github.com/mrdulasolutions/VisionX)!**
+>
+> This repository (`visionclaude`) is now **archived (read-only)** so existing clones, forks, and downstream setups continue to work without breaking. All active development continues at **[github.com/mrdulasolutions/VisionX](https://github.com/mrdulasolutions/VisionX)** — see the [Migration Guide](https://github.com/mrdulasolutions/VisionX/blob/main/docs/migration.md).
+
 <h1 align="center">
 <pre>
 <span style="color:#FF9500">██╗   ██╗██╗███████╗██╗ ██████╗ ███╗   ██╗</span>

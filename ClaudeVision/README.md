@@ -174,6 +174,12 @@ claude --dangerously-load-development-channels "server:visionclaude" \
 ```
 
 **Full hands-free** (use with care — skips ALL prompts):
+
+> **WARNING:** In this mode, Claude Code does not ask before it uses a tool.
+> A person who has the channel token can then control all tools in your session.
+> Text in a camera image can also give instructions to Claude.
+> Use this mode only on a private network that you control.
+
 ```bash
 claude --dangerously-load-development-channels "server:visionclaude" \
   -p bypassPermissions
@@ -192,6 +198,10 @@ npm install && npm run build && npm start
 ```
 
 Gateway Mode auto-discovers MCP servers from your Claude Desktop config and skills from your local repos. It uses the Claude API directly instead of going through Claude Code.
+
+If you do not set `GATEWAY_API_KEY` in `.env`, the gateway accepts connections only from this computer.
+To accept connections from other devices, set `GATEWAY_API_KEY`.
+Each request must then send the key in the `X-Gateway-Key` header.
 
 ### Adding MCP Servers (Gateway Mode)
 
